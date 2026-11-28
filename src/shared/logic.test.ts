@@ -1,23 +1,37 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildBookingMeetingDetails,
   calculateBookingAmount,
   calculateClipCredits,
   canTransitionEscrow,
   checkSlotConflict,
   computeMentorTier,
+  DEFAULT_GOOGLE_MEET_URL,
   detectClipFlags,
   hasRoleAtLeast,
+  isValidHttpUrl,
+  normalizeTopicTags,
   validateCancellationCutoff,
+  validateSessionReview,
 } from './logic.ts';
 
-test('role hierarchy enforces JUNIOR < SENIOR < MODERATOR', () => {
+test('role hierarchy enforces JUNIOR < SENIOR < PROFESSOR < MODERATOR', () => {
   assert.equal(hasRoleAtLeast('JUNIOR', 'JUNIOR'), true);
   assert.equal(hasRoleAtLeast('JUNIOR', 'SENIOR'), false);
   assert.equal(hasRoleAtLeast('SENIOR', 'JUNIOR'), true);
-  assert.equal(hasRoleAtLeast('SENIOR', 'MODERATOR'), false);
-  assert.equal(hasRoleAtLeast('MODERATOR', 'SENIOR'), true);
+  assert.equal(hasRoleAtLeast('SENIOR', 'PROFESSOR'), false);
+  assert.equal(hasRoleAtLeast('PROFESSOR', 'SENIOR'), true);
+  assert.equal(hasRoleAtLeast('PROFESSOR', 'MODERATOR'), false);
+  assert.equal(hasRoleAtLeast('MODERATOR', 'PROFESSOR'), true);
   assert.equal(hasRoleAtLeast('MODERATOR', 'MODERATOR'), true);
+});
+
+test('normalizeTopicTags deduplicates and trims faculty topic tags', () => {
+  assert.deepEqual(
+    normalizeTopicTags(' AVL Rotations, master theorem, avl rotations , , DP Proof '),
+    ['AVL Rotations', 'master theorem', 'DP Proof'],
+  );
 });
 
 test('credit calculation engine uses duration and single rating indicator', () => {
@@ -39,6 +53,41 @@ test('offline tutoring escrow price is strictly higher than online price', () =>
   assert.equal(online, 25);
   assert.equal(offline, 35);
   assert.ok(offline > online);
+});
+
+test('buildBookingMeetingDetails uses configurable Google Meet URL or valid fallback for ONLINE and campus location for OFFLINE', () => {
+  const defaultOnline = buildBookingMeetingDetails({
+    sessionMode: 'ONLINE',
+    branchId: 'cse',
+    bookingId: 'book-test1234',
+  });
+  assert.equal(defaultOnline.meetLink, DEFAULT_GOOGLE_MEET_URL);
+  assert.equal(isValidHttpUrl(defaultOnline.meetLink!), true);
+  assert.equal(defaultOnline.meetingLocation, null);
+
+  const configuredOnline = buildBookingMeetingDetails({
+    sessionMode: 'ONLINE',
+    branchId: 'cse',
+    bookingId: 'book-test1234',
+    configuredMeetUrl: 'https://meet.google.com/abc-defg-hij',
+  });
+  assert.equal(configuredOnline.meetLink, 'https://meet.google.com/abc-defg-hij');
+
+  const unsafeFallback = buildBookingMeetingDetails({
+    sessionMode: 'ONLINE',
+    branchId: 'cse',
+    bookingId: 'book-test1234',
+    configuredMeetUrl: 'javascript:alert(1)',
+  });
+  assert.equal(unsafeFallback.meetLink, DEFAULT_GOOGLE_MEET_URL);
+
+  const offline = buildBookingMeetingDetails({
+    sessionMode: 'OFFLINE',
+    branchId: 'cse',
+    bookingId: 'book-test1234',
+  });
+  assert.equal(offline.meetLink, null);
+  assert.ok(offline.meetingLocation && offline.meetingLocation.length > 5);
 });
 
 test('detectClipFlags catches duplicate titles in same course and short off-syllabus summaries', () => {
@@ -165,4 +214,14 @@ test('escrow state machine and cancellation cutoff rules enforce transitions', (
     6,
   );
   assert.equal(lateCancel.allowedForAutoRefund, false);
+});
+
+test('validateSessionReview enforces 1-5 integer rating and non-empty review text', () => {
+  const valid = validateSessionReview(5, 'Clear derivation and super helpful whiteboard.');
+  assert.equal(valid.ok, true);
+  if (valid.ok) {
+    assert.equal(valid.rating, 5);
+  }
+  assert.equal(validateSessionReview(6, 'Too high rating').ok, false);
+  assert.equal(validateSessionReview(4, 'ok').ok, false);
 });

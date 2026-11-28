@@ -9,9 +9,11 @@ import {
   ImageDown,
   RotateCcw,
   Save,
+  Star,
   XCircle,
 } from 'lucide-react';
 import type { Booking, SessionUser } from '../shared/types.ts';
+import { isValidHttpUrl } from '../shared/logic.ts';
 import { api, ApiError } from '../lib/api.ts';
 
 interface SessionWhiteboardRoomProps {
@@ -52,14 +54,21 @@ export function SessionWhiteboardRoom({
     new Date(Date.now() + 24 * 3_600_000).toISOString().slice(0, 16),
   );
 
+  const [reviewRating, setReviewRating] = useState<number>(booking.juniorRating ?? 5);
+  const [reviewText, setReviewText] = useState<string>(booking.juniorReview ?? '');
+  const [reviewBusy, setReviewBusy] = useState(false);
+
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     setNotes(booking.sessionNotes);
-  }, [booking.id, booking.sessionNotes]);
+    setReviewRating(booking.juniorRating ?? 5);
+    setReviewText(booking.juniorReview ?? '');
+  }, [booking.id, booking.sessionNotes, booking.juniorRating, booking.juniorReview]);
 
   useEffect(() => {
+    let cancelled = false;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -79,10 +88,16 @@ export function SessionWhiteboardRoom({
     if (booking.whiteboardSnapshot) {
       const img = new Image();
       img.onload = () => {
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        if (!cancelled) {
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        }
       };
       img.src = booking.whiteboardSnapshot;
     }
+
+    return () => {
+      cancelled = true;
+    };
   }, [booking.id]);
 
   function getCanvasCoords(e: React.PointerEvent<HTMLCanvasElement>) {
@@ -172,7 +187,15 @@ export function SessionWhiteboardRoom({
       `Mentor: ${booking.mentorName}`,
       `Learner: ${booking.juniorName}`,
       `Scheduled Time: ${new Date(booking.startTime).toLocaleString()} (${booking.durationMinutes} min · ${booking.sessionMode ?? 'ONLINE'})`,
+      booking.sessionMode === 'OFFLINE' && booking.meetingLocation
+        ? `Campus Location: ${booking.meetingLocation}`
+        : booking.meetLink
+          ? `Google Meet: ${booking.meetLink}`
+          : '',
       `Escrow Status: ${booking.escrowStatus} ($${booking.amount})`,
+      booking.juniorRating
+        ? `Junior Rating: ${booking.juniorRating}/5 — "${booking.juniorReview ?? ''}"`
+        : '',
       ``,
       `Session Notes:`,
       `--------------------------------------------------`,
@@ -230,6 +253,21 @@ export function SessionWhiteboardRoom({
     }
   }
 
+  async function handleSubmitReview(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setReviewBusy(true);
+    try {
+      const { booking: updated } = await api.reviewBooking(booking.id, reviewRating, reviewText);
+      onUpdated(updated);
+      setFeedback('Session rating and review saved.');
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Unable to save session review.');
+    } finally {
+      setReviewBusy(false);
+    }
+  }
+
   const isJuniorOrMod = user.userId === booking.juniorId || user.role === 'MODERATOR';
 
   return (
@@ -248,8 +286,23 @@ export function SessionWhiteboardRoom({
             <h1 className="text-xl font-bold text-slate-900">{booking.title}</h1>
             <p className="text-xs text-slate-600">
               {booking.courseCode} · {booking.facultyName} · Mentor {booking.mentorName} · Junior{' '}
-              {booking.juniorName}
+              {booking.juniorName} · {new Date(booking.startTime).toLocaleString()}
+              {booking.sessionMode === 'OFFLINE' && booking.meetingLocation
+                ? ` · ${booking.meetingLocation}`
+                : ''}
             </p>
+            {(booking.sessionMode ?? 'ONLINE') === 'ONLINE' &&
+              booking.meetLink &&
+              isValidHttpUrl(booking.meetLink) && (
+                <a
+                  href={booking.meetLink}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-xs font-mono text-blue-700 hover:underline"
+                >
+                  Meet: {booking.meetLink}
+                </a>
+              )}
           </div>
         </div>
 
@@ -290,6 +343,38 @@ export function SessionWhiteboardRoom({
           {error}
         </div>
       )}
+
+      {/* Simulated In-App Demo Session Banner */}
+      <section
+        aria-label="Simulated Demo Session Room"
+        className="bg-slate-900 text-white rounded-xl p-4 flex flex-wrap items-center justify-between gap-3 text-xs"
+      >
+        <div className="space-y-1">
+          <p className="font-semibold text-sm">
+            Simulated Demo Session Room · {booking.sessionMode ?? 'ONLINE'} ({booking.durationMinutes}m)
+          </p>
+          <p className="text-slate-300 font-mono tabular-nums">
+            Scheduled: {new Date(booking.startTime).toLocaleString()} · Mentor {booking.mentorName} &amp;{' '}
+            {booking.juniorName}
+          </p>
+        </div>
+        {(booking.sessionMode ?? 'ONLINE') === 'ONLINE' &&
+        booking.meetLink &&
+        isValidHttpUrl(booking.meetLink) ? (
+          <a
+            href={booking.meetLink}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="px-3 py-1.5 font-medium bg-blue-600 hover:bg-blue-500 text-white rounded-lg"
+          >
+            Join Google Meet
+          </a>
+        ) : booking.meetingLocation ? (
+          <span className="px-3 py-1.5 font-mono bg-slate-800 rounded-lg text-emerald-300">
+            Location: {booking.meetingLocation}
+          </span>
+        ) : null}
+      </section>
 
       {/* Main Split: Whiteboard + Live Notes */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
@@ -498,11 +583,67 @@ export function SessionWhiteboardRoom({
                 )}
               </div>
             ) : (
-              <p className="text-xs text-slate-600">
-                {booking.resolutionNote ||
-                  booking.disputeReason ||
-                  `Escrow state is ${booking.escrowStatus}.`}
-              </p>
+              <div className="space-y-3">
+                <p className="text-xs text-slate-600">
+                  {booking.resolutionNote ||
+                    booking.disputeReason ||
+                    `Escrow state is ${booking.escrowStatus}.`}
+                </p>
+
+                {booking.escrowStatus === 'RELEASED' && (
+                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-2">
+                    {booking.juniorRating ? (
+                      <div className="text-xs text-slate-700 space-y-1">
+                        <p className="font-semibold text-slate-900 flex items-center gap-1.5">
+                          <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-500" aria-hidden="true" />
+                          Junior Review: {booking.juniorRating}/5
+                        </p>
+                        {booking.juniorReview && <p>“{booking.juniorReview}”</p>}
+                      </div>
+                    ) : null}
+
+                    {isJuniorOrMod && !booking.juniorRating && (
+                      <form onSubmit={handleSubmitReview} className="space-y-2">
+                        <p className="text-xs font-semibold text-slate-800">
+                          Rate &amp; Review Completed Session
+                        </p>
+                        <div className="flex items-center gap-2">
+                          <label htmlFor="session-rating" className="text-xs text-slate-600">
+                            Rating
+                          </label>
+                          <select
+                            id="session-rating"
+                            value={reviewRating}
+                            onChange={(e) => setReviewRating(Number(e.target.value))}
+                            className="px-2 py-1 text-xs border border-slate-300 rounded bg-white"
+                          >
+                            {[5, 4, 3, 2, 1].map((n) => (
+                              <option key={n} value={n}>
+                                {n} / 5
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <textarea
+                          rows={2}
+                          required
+                          value={reviewText}
+                          onChange={(e) => setReviewText(e.target.value)}
+                          placeholder="Share how the notes and whiteboard walkthrough helped..."
+                          className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded bg-white"
+                        />
+                        <button
+                          type="submit"
+                          disabled={reviewBusy}
+                          className="px-3 py-1.5 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded cursor-pointer disabled:opacity-60"
+                        >
+                          {reviewBusy ? 'Saving...' : 'Submit Review'}
+                        </button>
+                      </form>
+                    )}
+                  </div>
+                )}
+              </div>
             )}
           </div>
         </section>

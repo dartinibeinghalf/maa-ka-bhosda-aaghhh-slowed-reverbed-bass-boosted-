@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
-import { ArrowRight, BookOpen, GraduationCap, ShieldCheck } from 'lucide-react';
-import type { Role, SessionUser } from '../shared/types.ts';
+import React, { useEffect, useState } from 'react';
+import { ArrowRight, BookCheck, BookOpen, GraduationCap, ShieldCheck } from 'lucide-react';
+import type { DemoAccountSummary, Role, SessionUser } from '../shared/types.ts';
 import { api, ApiError } from '../lib/api.ts';
 
 interface SignInViewProps {
@@ -19,9 +19,33 @@ export function SignInView({ onAuthenticated }: SignInViewProps) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [selectedBranchId, setSelectedBranchId] = useState('cse');
-  const [busyRole, setBusyRole] = useState<Role | 'FORM' | null>(null);
+  const [demoAccounts, setDemoAccounts] = useState<DemoAccountSummary[]>([]);
+  const [selectedDemoUserId, setSelectedDemoUserId] = useState('');
+  const [busyRole, setBusyRole] = useState<Role | 'FORM' | 'PICKER' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .getDemoAccounts()
+      .then((res) => {
+        if (!cancelled) setDemoAccounts(res.accounts);
+      })
+      .catch(() => {
+        // Fallback to role-level demo login
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const branchSenior = demoAccounts.find(
+    (a) => a.role === 'SENIOR' && a.branchId === selectedBranchId,
+  );
+  const branchProfessor = demoAccounts.find(
+    (a) => a.role === 'PROFESSOR' && a.branchId === selectedBranchId,
+  );
 
   async function handleFormSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -37,11 +61,11 @@ export function SignInView({ onAuthenticated }: SignInViewProps) {
     }
   }
 
-  async function handleDemoLogin(role: Role) {
+  async function handleDemoLogin(role: Role, userId?: string) {
     setError(null);
-    setBusyRole(role);
+    setBusyRole(userId ? 'PICKER' : role);
     try {
-      const { user } = await api.demoLogin(role, selectedBranchId);
+      const { user } = await api.demoLogin(role, selectedBranchId, userId);
       onAuthenticated(user);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Unable to start demo session.');
@@ -186,7 +210,7 @@ export function SignInView({ onAuthenticated }: SignInViewProps) {
                 type="button"
                 aria-label="Sign in as Senior"
                 disabled={busyRole !== null}
-                onClick={() => handleDemoLogin('SENIOR')}
+                onClick={() => handleDemoLogin('SENIOR', branchSenior?.userId)}
                 className="w-full text-left p-4 rounded-lg border border-slate-200 hover:border-blue-400 hover:bg-blue-50/40 transition-colors flex items-center justify-between gap-4 disabled:opacity-60 cursor-pointer"
               >
                 <div className="flex items-start gap-3">
@@ -194,7 +218,30 @@ export function SignInView({ onAuthenticated }: SignInViewProps) {
                   <div>
                     <p className="text-sm font-semibold text-slate-900">Sign in as Senior</p>
                     <p className="text-xs text-slate-600 mt-0.5">
-                      Maya Lin · CSE Year 4 · Claim doubts, record clips, earn credits &amp; tutor
+                      {branchSenior ? branchSenior.name : 'Maya Lin'} · {selectedBranchId.toUpperCase()} · Claim doubts, record clips &amp; tutor
+                    </p>
+                  </div>
+                </div>
+                <ArrowRight className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
+                aria-label="Sign in as Professor"
+                disabled={busyRole !== null}
+                onClick={() => handleDemoLogin('PROFESSOR', branchProfessor?.userId)}
+                className="w-full text-left p-4 rounded-lg border border-slate-200 hover:border-blue-400 hover:bg-blue-50/40 transition-colors flex items-center justify-between gap-4 disabled:opacity-60 cursor-pointer"
+              >
+                <div className="flex items-start gap-3">
+                  <BookCheck className="w-5 h-5 text-indigo-600 shrink-0 mt-0.5" aria-hidden="true" />
+                  <div>
+                    <p className="text-sm font-semibold text-slate-900">Sign in as Professor</p>
+                    <p className="text-xs text-slate-600 mt-0.5">
+                      {branchProfessor ? branchProfessor.name : 'Dr. Elena Vance'} · {selectedBranchId.toUpperCase()}
+                      {branchProfessor?.assignedCourses?.length
+                        ? ` (${branchProfessor.assignedCourses.join(', ')})`
+                        : ''}{' '}
+                      · Inspect doubts, endorse clips &amp; tags
                     </p>
                   </div>
                 </div>
@@ -220,6 +267,41 @@ export function SignInView({ onAuthenticated }: SignInViewProps) {
                 <ArrowRight className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
               </button>
             </div>
+
+            {demoAccounts.length > 0 && (
+              <div className="mt-4 pt-4 border-t border-slate-200 flex items-end gap-2">
+                <div className="flex-1">
+                  <label htmlFor="demo-profile-picker" className="block text-xs font-medium text-slate-700 mb-1">
+                    Or pick a specific Demo Profile
+                  </label>
+                  <select
+                    id="demo-profile-picker"
+                    value={selectedDemoUserId}
+                    onChange={(e) => setSelectedDemoUserId(e.target.value)}
+                    className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
+                  >
+                    <option value="">Select Senior, Professor, Junior, or Moderator...</option>
+                    {demoAccounts.map((acc) => (
+                      <option key={acc.userId} value={acc.userId}>
+                        {acc.name} · {acc.role} ({acc.branchId.toUpperCase()}
+                        {acc.assignedCourses?.length ? ` · ${acc.assignedCourses.join(', ')}` : ''})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <button
+                  type="button"
+                  disabled={!selectedDemoUserId || busyRole !== null}
+                  onClick={() => {
+                    const target = demoAccounts.find((a) => a.userId === selectedDemoUserId);
+                    if (target) handleDemoLogin(target.role, target.userId);
+                  }}
+                  className="px-3 py-2 text-xs font-medium text-white bg-slate-800 hover:bg-slate-900 rounded-lg disabled:opacity-50 cursor-pointer shrink-0"
+                >
+                  Enter
+                </button>
+              </div>
+            )}
 
             <div className="my-6 flex items-center gap-3">
               <div className="flex-1 h-px bg-slate-200" />

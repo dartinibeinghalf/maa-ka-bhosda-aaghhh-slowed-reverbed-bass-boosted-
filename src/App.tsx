@@ -3,6 +3,7 @@ import { Lock } from 'lucide-react';
 import type {
   Booking,
   CatalogResponse,
+  DemoAccountSummary,
   Doubt,
   SessionUser,
   VideoClip,
@@ -17,11 +18,13 @@ import { ClipLibraryView } from './components/ClipLibraryView.tsx';
 import { TutoringMarketplaceView } from './components/TutoringMarketplaceView.tsx';
 import { CreditsPerksView } from './components/CreditsPerksView.tsx';
 import { ModeratorPanelView } from './components/ModeratorPanelView.tsx';
+import { ProfessorPanelView } from './components/ProfessorPanelView.tsx';
 
 function parseTabFromHash(): WorkspaceTab {
   const hash = window.location.hash.replace(/^#\/?/, '').trim().toLowerCase();
   if (hash === 'clips') return 'clips';
   if (hash === 'tutoring') return 'tutoring';
+  if (hash === 'professor') return 'professor';
   if (hash === 'credits') return 'credits';
   if (hash === 'moderator') return 'moderator';
   return 'doubts';
@@ -31,6 +34,7 @@ export default function App() {
   const [user, setUser] = useState<SessionUser | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [activeTab, setActiveTab] = useState<WorkspaceTab>(parseTabFromHash);
+  const [demoAccounts, setDemoAccounts] = useState<DemoAccountSummary[]>([]);
 
   const [catalog, setCatalog] = useState<CatalogResponse | null>(null);
   const [doubts, setDoubts] = useState<Doubt[]>([]);
@@ -69,8 +73,12 @@ export default function App() {
     let cancelled = false;
     async function initAuth() {
       try {
-        const { user: currentUser } = await api.getMe();
+        const [{ user: currentUser }, accountsRes] = await Promise.all([
+          api.getMe(),
+          api.getDemoAccounts().catch(() => ({ accounts: [] })),
+        ]);
         if (cancelled) return;
+        setDemoAccounts(accountsRes.accounts);
         if (currentUser) {
           setUser(currentUser);
           setFilters((prev) => ({ ...prev, branchId: currentUser.branchId }));
@@ -165,8 +173,23 @@ export default function App() {
     });
     if (nextUser.role === 'MODERATOR') {
       navigateTo('moderator');
+    } else if (nextUser.role === 'PROFESSOR') {
+      navigateTo('professor');
     } else {
       navigateTo('doubts');
+    }
+  }
+
+  async function handleSwitchProfile(account: DemoAccountSummary) {
+    try {
+      const { user: nextUser } = await api.demoLogin(
+        account.role,
+        account.branchId,
+        account.userId,
+      );
+      handleAuthenticated(nextUser);
+    } catch (err) {
+      setWorkspaceError(err instanceof Error ? err.message : 'Unable to switch demo profile.');
     }
   }
 
@@ -190,15 +213,18 @@ export default function App() {
     return <SignInView onAuthenticated={handleAuthenticated} />;
   }
 
-  // Route Guard: Block non-moderators from moderator panel & credits
+  // Route Guard: Block non-moderators from moderator panel & credits; require >= PROFESSOR for professor console
   const moderatorBlocked = activeTab === 'moderator' && !hasRoleAtLeast(user.role, 'MODERATOR');
   const creditsBlocked = activeTab === 'credits' && user.role !== 'MODERATOR';
+  const professorBlocked = activeTab === 'professor' && !hasRoleAtLeast(user.role, 'PROFESSOR');
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
       <TopBar
         user={user}
         activeTab={activeTab}
+        demoAccounts={demoAccounts}
+        onSwitchProfile={handleSwitchProfile}
         onNavigate={navigateTo}
         onLogout={handleLogout}
       />
@@ -207,6 +233,7 @@ export default function App() {
         {catalog &&
           activeTab !== 'moderator' &&
           activeTab !== 'credits' &&
+          activeTab !== 'professor' &&
           !(activeTab === 'tutoring' && inSessionRoom) && (
           <FilterToolbar
             filters={filters}
@@ -230,7 +257,7 @@ export default function App() {
           </div>
         )}
 
-        {moderatorBlocked || creditsBlocked ? (
+        {moderatorBlocked || creditsBlocked || professorBlocked ? (
           <section
             role="alert"
             className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-3"
@@ -290,6 +317,17 @@ export default function App() {
                   onClearPrefill={() => setPrefillDoubt(null)}
                   onRefresh={refreshWorkspace}
                   onSessionRoomActive={setInSessionRoom}
+                />
+              )}
+
+              {activeTab === 'professor' && (
+                <ProfessorPanelView
+                  user={user}
+                  doubts={doubts}
+                  clips={clips}
+                  courses={catalog.courses}
+                  facultyMappings={catalog.facultyMappings}
+                  onRefresh={refreshWorkspace}
                 />
               )}
 

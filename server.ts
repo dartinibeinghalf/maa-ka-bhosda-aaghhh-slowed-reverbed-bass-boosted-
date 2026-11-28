@@ -4,6 +4,7 @@ import path from 'node:path';
 import dotenv from 'dotenv';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import {
+  buildBookingMeetingDetails,
   buildMentorProfile,
   calculateBookingAmount,
   calculateClipCredits,
@@ -13,11 +14,14 @@ import {
   getAverageRating,
   hasRoleAtLeast,
   isValidHttpUrl,
+  normalizeTopicTags,
   validateCancellationCutoff,
+  validateSessionReview,
 } from './src/shared/logic.ts';
 import type {
   Booking,
   ClipType,
+  DemoAccountSummary,
   DoubtUrgency,
   EscrowStatus,
   Role,
@@ -180,6 +184,7 @@ function attachSession(req: AuthedRequest, _res: Response, next: NextFunction): 
           role: user.role,
           branchId: validBranch,
           year: user.year,
+          assignedCourses: user.assignedCourses,
         };
       }
     }
@@ -258,6 +263,18 @@ async function createServer() {
     res.json({ user: req.sessionUser ?? null });
   });
 
+  app.get('/api/auth/demo-accounts', (_req, res) => {
+    const db = loadDatabase();
+    const accounts: DemoAccountSummary[] = db.users.map((u) => ({
+      userId: u.userId,
+      name: u.name,
+      role: u.role,
+      branchId: u.branchId,
+      assignedCourses: u.assignedCourses,
+    }));
+    res.json({ accounts });
+  });
+
   app.post('/api/auth/login', (req: AuthedRequest, res) => {
     const email = String(req.body?.email ?? '').trim().toLowerCase();
     const password = String(req.body?.password ?? '');
@@ -278,6 +295,7 @@ async function createServer() {
       role: user.role,
       branchId: user.branchId,
       year: user.year,
+      assignedCourses: user.assignedCourses,
     };
     const token = setSessionCookie(req, res, sessionUser);
     res.json({ user: sessionUser, token });
@@ -286,18 +304,34 @@ async function createServer() {
   app.post('/api/auth/demo-login', (req: AuthedRequest, res) => {
     const role = String(req.body?.role ?? '').toUpperCase() as Role;
     const requestedBranchId = typeof req.body?.branchId === 'string' ? req.body.branchId.trim() : '';
-    const demoUserMap: Record<Role, string> = {
-      JUNIOR: 'u-junior-1',
-      SENIOR: 'u-senior-1',
-      MODERATOR: 'u-mod-1',
-    };
-    const targetUserId = demoUserMap[role];
-    if (!targetUserId) {
-      res.status(400).json({ error: 'Invalid demo role requested.' });
-      return;
-    }
+    const requestedUserId = typeof req.body?.userId === 'string' ? req.body.userId.trim() : '';
+
     const db = loadDatabase();
-    const user = db.users.find((u) => u.userId === targetUserId);
+    let user = requestedUserId
+      ? db.users.find((u) => u.userId === requestedUserId)
+      : undefined;
+
+    if (!user) {
+      if (role === 'JUNIOR') {
+        user = db.users.find((u) => u.userId === 'u-junior-1');
+      } else if (role === 'SENIOR') {
+        user =
+          (requestedBranchId
+            ? db.users.find((u) => u.role === 'SENIOR' && u.branchId === requestedBranchId)
+            : undefined) ?? db.users.find((u) => u.userId === 'u-senior-1');
+      } else if (role === 'PROFESSOR') {
+        user =
+          (requestedBranchId
+            ? db.users.find((u) => u.role === 'PROFESSOR' && u.branchId === requestedBranchId)
+            : undefined) ?? db.users.find((u) => u.userId === 'u-prof-1');
+      } else if (role === 'MODERATOR') {
+        user = db.users.find((u) => u.userId === 'u-mod-1');
+      } else {
+        res.status(400).json({ error: 'Invalid demo role requested.' });
+        return;
+      }
+    }
+
     if (!user) {
       res.status(404).json({ error: 'Demo account not found.' });
       return;
@@ -313,6 +347,7 @@ async function createServer() {
       role: user.role,
       branchId,
       year: user.year,
+      assignedCourses: user.assignedCourses,
     };
     const token = setSessionCookie(req, res, sessionUser);
     res.json({ user: sessionUser, token });
@@ -519,9 +554,10 @@ async function createServer() {
     const q = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
 
     const isMod = user.role === 'MODERATOR';
+    const canInspectAllClips = isMod || user.role === 'PROFESSOR';
     const visibleClips = db.clips
       .filter((c) => {
-        if (isMod) return true;
+        if (canInspectAllClips) return true;
         return c.moderationStatus === 'APPROVED' || c.authorId === user.userId;
       })
       .filter((c) => (!branchId || branchId === 'ALL' ? true : c.branchId === branchId))
@@ -741,6 +777,43 @@ async function createServer() {
 
     saveDatabase(db);
     res.json({ clip, ledgerEntry });
+  });
+
+  app.post('/api/clips/:id/professor-review', requireRole('PROFESSOR'), (req: AuthedRequest, res) => {
+    const user = req.sessionUser!;
+    const decision = String(req.body?.decision ?? '').toUpperCase();
+    const note = String(req.body?.note ?? '').trim().slice(0, 400);
+
+    if (decision !== 'ENDORSE' && decision !== 'FLAG') {
+      res.status(400).json({ error: 'Decision must be ENDORSE or FLAG.' });
+      return;
+    }
+    if (decision === 'FLAG' && note.length < 5) {
+      res.status(400).json({ error: 'Please provide a brief syllabus note (at least 5 characters) when flagging a clip.' });
+      return;
+    }
+
+    const db = loadDatabase();
+    const clip = db.clips.find((c) => c.id === req.params.id);
+    if (!clip) {
+      res.status(404).json({ error: 'Clip not found.' });
+      return;
+    }
+
+    if (decision === 'ENDORSE') {
+      clip.syllabusAccuracyStatus = 'ENDORSED';
+      clip.syllabusReviewedBy = user.name;
+      clip.syllabusNote = note || 'Endorsed for syllabus and exam rubric accuracy.';
+    } else {
+      clip.syllabusAccuracyStatus = 'FLAGGED_SYLLABUS';
+      clip.syllabusReviewedBy = user.name;
+      clip.syllabusNote = note;
+      clip.moderationStatus = 'FLAGGED';
+      clip.flagReason = `Professor Syllabus Flag (${user.name}): ${note}`;
+    }
+
+    saveDatabase(db);
+    res.json({ clip: user.role === 'MODERATOR' ? clip : { ...clip, creditsAwarded: 0 } });
   });
 
   // Credits & Perks routes (Moderator-only visibility)
@@ -1008,9 +1081,20 @@ async function createServer() {
 
     slot.status = 'BOOKED';
     const now = new Date().toISOString();
+    const bookingId = generateId('book');
     const amount = calculateBookingAmount(slot.price, sessionMode);
+    const { meetLink, meetingLocation } = buildBookingMeetingDetails({
+      sessionMode,
+      branchId: slot.branchId,
+      bookingId,
+      configuredMeetUrl: process.env.GOOGLE_MEET_URL,
+    });
+    const detailLine =
+      sessionMode === 'ONLINE'
+        ? `Google Meet: ${meetLink}`
+        : `Campus Location: ${meetingLocation}`;
     const booking: Booking = {
-      id: generateId('book'),
+      id: bookingId,
       slotId: slot.id,
       juniorId: user.userId,
       juniorName: user.name,
@@ -1024,9 +1108,11 @@ async function createServer() {
       startTime: slot.startTime,
       durationMinutes: slot.durationMinutes,
       sessionMode,
+      meetLink,
+      meetingLocation,
       amount,
       escrowStatus: 'HELD',
-      sessionNotes: `Session Notes (${sessionMode}) — ${slot.courseCode} (${slot.facultyName})\nTopic: ${slot.title}\n\nKey derivations and action items:\n- `,
+      sessionNotes: `Session Notes (${sessionMode}) — ${slot.courseCode} (${slot.facultyName})\nTopic: ${slot.title}\n${detailLine}\n\nKey derivations and action items:\n- `,
       whiteboardSnapshot: null,
       disputeReason: null,
       noShowReportedBy: null,
@@ -1204,6 +1290,36 @@ async function createServer() {
     res.status(400).json({ error: 'Unsupported escrow action.' });
   });
 
+  app.post('/api/bookings/:id/review', requireAuth, (req: AuthedRequest, res) => {
+    const user = req.sessionUser!;
+    const db = loadDatabase();
+    const booking = db.bookings.find((b) => b.id === req.params.id);
+    if (!booking) {
+      res.status(404).json({ error: 'Booking not found.' });
+      return;
+    }
+    if (booking.juniorId !== user.userId && user.role !== 'MODERATOR') {
+      res.status(403).json({ error: 'Only the Junior learner can submit a session review.' });
+      return;
+    }
+    if (booking.escrowStatus !== 'RELEASED') {
+      res.status(400).json({ error: 'You can review a session after completion (RELEASED).' });
+      return;
+    }
+    const validation = validateSessionReview(req.body?.rating, req.body?.review);
+    if (!validation.ok) {
+      res.status(400).json({ error: validation.error });
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    booking.juniorRating = validation.rating;
+    booking.juniorReview = validation.review;
+    booking.reviewedAt = nowIso;
+    booking.updatedAt = nowIso;
+    saveDatabase(db);
+    res.json({ booking });
+  });
+
   // Moderator Mapping Management
   app.post('/api/moderator/faculty', requireRole('MODERATOR'), (req, res) => {
     const name = String(req.body?.name ?? '').trim();
@@ -1285,6 +1401,55 @@ async function createServer() {
     db.courses.push(created);
     saveDatabase(db);
     res.status(201).json({ course: created });
+  });
+
+  // Professor Self-Managed Faculty Topic Tags & Rubric Notes
+  app.post('/api/professor/faculty-tags', requireRole('PROFESSOR'), (req: AuthedRequest, res) => {
+    const user = req.sessionUser!;
+    const topicTags = normalizeTopicTags(req.body?.topicTags ?? []);
+    const examPattern = String(req.body?.examPattern ?? '').trim().slice(0, 400);
+    const gradingNuance = String(req.body?.gradingNuance ?? '').trim().slice(0, 400);
+    const courseCodesRaw = Array.isArray(req.body?.courseCodes)
+      ? req.body.courseCodes.map((c: unknown) => String(c).trim().toUpperCase()).filter(Boolean)
+      : [];
+
+    const db = loadDatabase();
+    let mapping = db.facultyMappings.find(
+      (f) => f.name.toLowerCase() === user.name.toLowerCase(),
+    );
+
+    if (mapping) {
+      if (
+        mapping.name.toLowerCase() !== user.name.toLowerCase() &&
+        user.role !== 'MODERATOR'
+      ) {
+        res.status(403).json({ error: 'Professors can only edit their own faculty topic tags.' });
+        return;
+      }
+      mapping.topicTags = topicTags;
+      if (examPattern) mapping.examPattern = examPattern;
+      if (gradingNuance) mapping.gradingNuance = gradingNuance;
+      if (courseCodesRaw.length > 0) mapping.courseCodes = courseCodesRaw;
+    } else {
+      mapping = {
+        id: generateId('fac'),
+        name: user.name,
+        branchId: user.branchId,
+        courseCodes:
+          courseCodesRaw.length > 0
+            ? courseCodesRaw
+            : user.assignedCourses && user.assignedCourses.length > 0
+              ? user.assignedCourses
+              : [],
+        examPattern: examPattern || 'Standard syllabus-aligned midterm and end-sem evaluation.',
+        gradingNuance: gradingNuance || 'Step-by-step rubric verification applies.',
+        topicTags,
+      };
+      db.facultyMappings.push(mapping);
+    }
+
+    saveDatabase(db);
+    res.json({ facultyMapping: mapping });
   });
 
   // Frontend Vite or Static serving

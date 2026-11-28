@@ -1,9 +1,10 @@
-export type Role = 'JUNIOR' | 'SENIOR' | 'MODERATOR';
+export type Role = 'JUNIOR' | 'SENIOR' | 'PROFESSOR' | 'MODERATOR';
 
 export const ROLE_LEVEL: Record<Role, number> = {
   JUNIOR: 1,
   SENIOR: 2,
-  MODERATOR: 3,
+  PROFESSOR: 3,
+  MODERATOR: 4,
 };
 
 export interface SessionUser {
@@ -13,6 +14,7 @@ export interface SessionUser {
   role: Role;
   branchId: string;
   year: number;
+  assignedCourses?: string[];
 }
 
 export interface UserRecord extends SessionUser {
@@ -44,6 +46,7 @@ export interface FacultyMapping {
   courseCodes: string[];
   examPattern: string;
   gradingNuance: string;
+  topicTags?: string[];
 }
 
 export type DoubtUrgency = 'NORMAL' | 'EXAM_WEEK' | 'URGENT';
@@ -114,6 +117,9 @@ export interface VideoClip {
   upvoterIds: string[];
   moderationStatus: ClipModerationStatus;
   flagReason: string | null;
+  syllabusAccuracyStatus?: 'UNVERIFIED' | 'ENDORSED' | 'FLAGGED_SYLLABUS';
+  syllabusReviewedBy?: string | null;
+  syllabusNote?: string | null;
   creditsAwarded: number;
   createdAt: string;
   approvedAt: string | null;
@@ -219,6 +225,8 @@ export interface Booking {
   startTime: string;
   durationMinutes: number;
   sessionMode: SessionMode;
+  meetLink: string | null;
+  meetingLocation: string | null;
   amount: number;
   escrowStatus: EscrowStatus;
   sessionNotes: string;
@@ -227,8 +235,19 @@ export interface Booking {
   noShowReportedBy: string | null;
   rescheduleNote: string | null;
   resolutionNote: string | null;
+  juniorRating?: number | null;
+  juniorReview?: string | null;
+  reviewedAt?: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface DemoAccountSummary {
+  userId: string;
+  name: string;
+  role: Role;
+  branchId: string;
+  assignedCourses?: string[];
 }
 
 export interface CatalogResponse {

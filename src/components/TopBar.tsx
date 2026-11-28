@@ -1,27 +1,41 @@
 import React from 'react';
 import { LogOut } from 'lucide-react';
-import type { SessionUser } from '../shared/types.ts';
+import type { DemoAccountSummary, SessionUser } from '../shared/types.ts';
 
 export type WorkspaceTab =
   | 'doubts'
   | 'clips'
   | 'tutoring'
+  | 'professor'
   | 'credits'
   | 'moderator';
 
 interface TopBarProps {
   user: SessionUser;
   activeTab: WorkspaceTab;
+  demoAccounts: DemoAccountSummary[];
+  onSwitchProfile: (account: DemoAccountSummary) => void;
   onNavigate: (tab: WorkspaceTab) => void;
   onLogout: () => void;
 }
 
-export function TopBar({ user, activeTab, onNavigate, onLogout }: TopBarProps) {
+export function TopBar({
+  user,
+  activeTab,
+  demoAccounts,
+  onSwitchProfile,
+  onNavigate,
+  onLogout,
+}: TopBarProps) {
   const navItems: { id: WorkspaceTab; label: string }[] = [
     { id: 'doubts', label: 'Doubt Queue' },
     { id: 'clips', label: 'Clip Library' },
     { id: 'tutoring', label: '1-on-1 Tutoring' },
   ];
+
+  if (user.role === 'PROFESSOR' || user.role === 'MODERATOR') {
+    navItems.push({ id: 'professor', label: 'Professor Console' });
+  }
 
   // Moderator-only governance & credits tabs
   if (user.role === 'MODERATOR') {
@@ -31,7 +45,7 @@ export function TopBar({ user, activeTab, onNavigate, onLogout }: TopBarProps) {
 
   return (
     <header className="w-full bg-white border-b border-slate-200">
-      <div className="max-w-[1360px] mx-auto px-6 py-3.5 flex items-center justify-between gap-8">
+      <div className="max-w-[1360px] mx-auto px-6 py-3.5 flex items-center justify-between gap-6">
         {/* Zone 1: Single-element wordmark */}
         <button
           type="button"
@@ -62,10 +76,28 @@ export function TopBar({ user, activeTab, onNavigate, onLogout }: TopBarProps) {
           })}
         </nav>
 
-        {/* Zone 3: 1 compact user & sign-out action */}
+        {/* Zone 3: Demo profile switcher & sign-out action */}
         <div className="flex items-center gap-3 shrink-0">
-          <span className="hidden sm:inline text-xs text-slate-600 whitespace-nowrap shrink-0">
-            {user.name} · {user.branchId.toUpperCase()} ·{' '}
+          {demoAccounts.length > 0 && (
+            <select
+              aria-label="Switch demo profile"
+              value={user.userId}
+              onChange={(e) => {
+                const target = demoAccounts.find((a) => a.userId === e.target.value);
+                if (target && target.userId !== user.userId) {
+                  onSwitchProfile(target);
+                }
+              }}
+              className="hidden md:block max-w-[230px] px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-300 rounded-lg text-slate-800"
+            >
+              {demoAccounts.map((acc) => (
+                <option key={acc.userId} value={acc.userId}>
+                  {acc.name} · {acc.role} ({acc.branchId.toUpperCase()})
+                </option>
+              ))}
+            </select>
+          )}
+          <span className="hidden xl:inline text-xs text-slate-600 whitespace-nowrap shrink-0">
             <span className="font-mono font-medium text-slate-800">{user.role}</span>
           </span>
           <button

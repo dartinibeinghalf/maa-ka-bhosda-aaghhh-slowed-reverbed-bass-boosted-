@@ -3,6 +3,7 @@ import type {
   CatalogResponse,
   CreditBreakdown,
   CreditLedgerEntry,
+  DemoAccountSummary,
   Doubt,
   EscrowStatus,
   FacultyMapping,
@@ -67,6 +68,9 @@ export interface CreditsOverviewResponse {
 export const api = {
   getMe: () => apiFetch<{ user: SessionUser | null }>('/api/auth/me'),
 
+  getDemoAccounts: () =>
+    apiFetch<{ accounts: DemoAccountSummary[] }>('/api/auth/demo-accounts'),
+
   login: async (email: string, password: string) => {
     const res = await apiFetch<{ user: SessionUser; token?: string }>('/api/auth/login', {
       method: 'POST',
@@ -76,10 +80,10 @@ export const api = {
     return { user: res.user };
   },
 
-  demoLogin: async (role: Role, branchId?: string) => {
+  demoLogin: async (role: Role, branchId?: string, userId?: string) => {
     const res = await apiFetch<{ user: SessionUser; token?: string }>('/api/auth/demo-login', {
       method: 'POST',
-      body: JSON.stringify({ role, branchId }),
+      body: JSON.stringify({ role, branchId, userId }),
     });
     if (res.token) inMemoryAuthToken = res.token;
     return { user: res.user };
@@ -182,6 +186,12 @@ export const api = {
       body: JSON.stringify({ decision, reason }),
     }),
 
+  professorReviewClip: (id: string, decision: 'ENDORSE' | 'FLAG', note?: string) =>
+    apiFetch<{ clip: VideoClip }>(`/api/clips/${encodeURIComponent(id)}/professor-review`, {
+      method: 'POST',
+      body: JSON.stringify({ decision, note }),
+    }),
+
   getCredits: () => apiFetch<CreditsOverviewResponse>('/api/credits'),
 
   redeemPerk: (perkId: string) =>
@@ -253,6 +263,12 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  reviewBooking: (id: string, rating: number, review: string) =>
+    apiFetch<{ booking: Booking }>(`/api/bookings/${encodeURIComponent(id)}/review`, {
+      method: 'POST',
+      body: JSON.stringify({ rating, review }),
+    }),
+
   upsertFaculty: (payload: {
     name: string;
     branchId: string;
@@ -274,6 +290,17 @@ export const api = {
     examModules: string[];
   }) =>
     apiFetch<{ course: unknown }>('/api/moderator/courses', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateProfessorFacultyTags: (payload: {
+    topicTags: string[];
+    examPattern?: string;
+    gradingNuance?: string;
+    courseCodes?: string[];
+  }) =>
+    apiFetch<{ facultyMapping: FacultyMapping }>('/api/professor/faculty-tags', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),

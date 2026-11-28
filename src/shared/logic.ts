@@ -17,6 +17,22 @@ export function hasRoleAtLeast(userRole: Role, requiredRole: Role): boolean {
   return ROLE_LEVEL[userRole] >= ROLE_LEVEL[requiredRole];
 }
 
+export function normalizeTopicTags(raw: string[] | string): string[] {
+  const list = Array.isArray(raw) ? raw : raw.split(',');
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of list) {
+    const clean = String(item).trim().replace(/\s+/g, ' ');
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      result.push(clean.slice(0, 48));
+    }
+  }
+  return result.slice(0, 20);
+}
+
 export function isValidHttpUrl(url: string): boolean {
   const trimmed = url.trim();
   if (!trimmed) return true;
@@ -68,6 +84,61 @@ export function calculateBookingAmount(baseOnlinePrice: number, mode: SessionMod
     return Math.max(cleanBase + 2, Math.round(cleanBase * 1.4));
   }
   return cleanBase;
+}
+
+const OFFLINE_LOCATIONS_BY_BRANCH: Record<string, string[]> = {
+  cse: ['Central Library Study Room 2', 'CSE Block Seminar Room 104'],
+  ece: ['ECE Innovation Lab Annex', 'Central Library Study Room 3'],
+  me: ['Mechanical CAD Lounge 102', 'Central Library Study Room 4'],
+  civil: ['Civil Design Studio Room 208', 'Central Library Study Room 1'],
+  it: ['IT Collaboration Pod B', 'Central Library Study Room 2'],
+};
+
+export const DEFAULT_GOOGLE_MEET_URL = 'https://meet.google.com/new';
+
+export function resolveGoogleMeetUrl(configuredUrl?: string | null): string {
+  const trimmed = (configuredUrl ?? '').trim();
+  if (!trimmed) return DEFAULT_GOOGLE_MEET_URL;
+  try {
+    const parsed = new URL(trimmed);
+    if (
+      parsed.protocol === 'https:' &&
+      (parsed.hostname === 'meet.google.com' || parsed.hostname.endsWith('.meet.google.com'))
+    ) {
+      return parsed.toString();
+    }
+  } catch {
+    // Fall back to default real Google Meet URL
+  }
+  return DEFAULT_GOOGLE_MEET_URL;
+}
+
+export function buildBookingMeetingDetails(params: {
+  sessionMode: SessionMode;
+  branchId: string;
+  bookingId: string;
+  configuredMeetUrl?: string | null;
+}): { meetLink: string | null; meetingLocation: string | null } {
+  const seedHash = params.bookingId
+    .split('')
+    .reduce((acc, ch) => (acc * 31 + ch.charCodeAt(0)) >>> 0, 7);
+
+  if (params.sessionMode === 'OFFLINE') {
+    const options =
+      OFFLINE_LOCATIONS_BY_BRANCH[params.branchId.toLowerCase()] ?? [
+        'Central Library Study Room 2',
+        'Academic Mentoring Commons Room 105',
+      ];
+    return {
+      meetLink: null,
+      meetingLocation: options[seedHash % options.length],
+    };
+  }
+
+  return {
+    meetLink: resolveGoogleMeetUrl(params.configuredMeetUrl),
+    meetingLocation: null,
+  };
 }
 
 export function detectClipFlags(params: {
@@ -276,4 +347,19 @@ export function canTransitionEscrow(
   }
 
   return { ok: false, reason: `Invalid escrow transition from ${current} to ${target}.` };
+}
+
+export function validateSessionReview(
+  ratingRaw: unknown,
+  reviewRaw: unknown,
+): { ok: true; rating: number; review: string } | { ok: false; error: string } {
+  const rating = Number(ratingRaw);
+  if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+    return { ok: false, error: 'Rating must be a whole number between 1 and 5.' };
+  }
+  const review = String(reviewRaw ?? '').trim().slice(0, 500);
+  if (review.length < 5) {
+    return { ok: false, error: 'Please write at least 5 characters for your session review.' };
+  }
+  return { ok: true, rating, review };
 }

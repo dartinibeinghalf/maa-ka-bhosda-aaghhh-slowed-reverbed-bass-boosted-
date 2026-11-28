@@ -163,6 +163,16 @@ export function ClipLibraryView({
                     <p className="text-xs text-slate-600 leading-relaxed line-clamp-3">
                       {clip.summary}
                     </p>
+                    {clip.syllabusAccuracyStatus === 'ENDORSED' && (
+                      <p className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5">
+                        Syllabus Endorsed{clip.syllabusReviewedBy ? ` by ${clip.syllabusReviewedBy}` : ''}
+                      </p>
+                    )}
+                    {clip.syllabusAccuracyStatus === 'FLAGGED_SYLLABUS' && (
+                      <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                        Syllabus Review Flagged{clip.syllabusReviewedBy ? ` by ${clip.syllabusReviewedBy}` : ''}
+                      </p>
+                    )}
                     {clip.flagReason && (
                       <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg p-2">
                         Flag: {clip.flagReason}

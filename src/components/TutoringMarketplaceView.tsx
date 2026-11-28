@@ -1,5 +1,17 @@
 import React, { useEffect, useState } from 'react';
-import { CalendarPlus, PenTool, ShieldCheck, Trash2 } from 'lucide-react';
+import {
+  CalendarPlus,
+  Check,
+  Copy,
+  ExternalLink,
+  MapPin,
+  PenTool,
+  ShieldCheck,
+  Star,
+  Trash2,
+  Video,
+  X,
+} from 'lucide-react';
 import type {
   Booking,
   Course,
@@ -9,7 +21,7 @@ import type {
   SessionMode,
   SessionUser,
 } from '../shared/types.ts';
-import { calculateBookingAmount } from '../shared/logic.ts';
+import { calculateBookingAmount, isValidHttpUrl } from '../shared/logic.ts';
 import { api, ApiError, type EnrichedSlot } from '../lib/api.ts';
 import { SessionWhiteboardRoom } from './SessionWhiteboardRoom.tsx';
 
@@ -56,7 +68,10 @@ export function TutoringMarketplaceView({
   const [price, setPrice] = useState(25);
 
   const [busySlotId, setBusySlotId] = useState<string | null>(null);
+  const [bookingFilter, setBookingFilter] = useState<'all' | 'upcoming' | 'completed'>('all');
   const [slotModes, setSlotModes] = useState<Record<string, SessionMode>>({});
+  const [confirmedBooking, setConfirmedBooking] = useState<Booking | null>(null);
+  const [copiedBookingId, setCopiedBookingId] = useState<string | null>(null);
   const [submittingSlot, setSubmittingSlot] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -103,6 +118,22 @@ export function TutoringMarketplaceView({
     .filter((s) => s.status === 'OPEN')
     .filter((s) => (!maxPrice ? true : s.price <= Number(maxPrice)));
 
+  const upcomingCount = bookings.filter(
+    (b) => b.escrowStatus === 'HELD' || b.escrowStatus === 'DISPUTED',
+  ).length;
+  const completedCount = bookings.filter(
+    (b) => b.escrowStatus === 'RELEASED' || b.escrowStatus === 'REFUNDED',
+  ).length;
+  const visibleBookings = bookings.filter((b) => {
+    if (bookingFilter === 'upcoming') {
+      return b.escrowStatus === 'HELD' || b.escrowStatus === 'DISPUTED';
+    }
+    if (bookingFilter === 'completed') {
+      return b.escrowStatus === 'RELEASED' || b.escrowStatus === 'REFUNDED';
+    }
+    return true;
+  });
+
   function handleCourseChange(nextCode: string) {
     setCourseCode(nextCode);
     const nextCourse = courses.find((c) => c.code === nextCode);
@@ -140,12 +171,25 @@ export function TutoringMarketplaceView({
     }
   }
 
+  async function handleCopyMeetLink(bookingId: string, meetLink: string) {
+    try {
+      await navigator.clipboard?.writeText(meetLink);
+    } catch {
+      // Clipboard API may be unavailable in restricted contexts; still confirm action visually
+    }
+    setCopiedBookingId(bookingId);
+    setTimeout(() => {
+      setCopiedBookingId((prev) => (prev === bookingId ? null : prev));
+    }, 2000);
+  }
+
   async function handleBookSlot(slotId: string) {
     setError(null);
     setBusySlotId(slotId);
     const mode: SessionMode = slotModes[slotId] ?? 'ONLINE';
     try {
       const { booking } = await api.bookSlot(slotId, mode);
+      setConfirmedBooking(booking);
       setFeedback(
         `${mode} session booked! $${booking.amount} placed in HELD escrow. Open the Session Room when ready.`,
       );
@@ -529,7 +573,7 @@ export function TutoringMarketplaceView({
                           <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
                           {busySlotId === slot.id
                             ? 'Booking...'
-                            : `Book ${selectedMode === 'OFFLINE' ? 'Offline' : 'Online'} ($${activeAmount})`}
+                            : `Book Session (${selectedMode === 'OFFLINE' ? 'Offline' : 'Online'} · $${activeAmount})`}
                         </button>
                       )}
                     </div>
@@ -543,21 +587,54 @@ export function TutoringMarketplaceView({
 
       {/* Bookings & Session Rooms */}
       <section className="space-y-3">
-        <h2 className="text-base font-bold text-slate-900">Your Bookings &amp; Session Rooms</h2>
-        {bookings.length === 0 ? (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-base font-bold text-slate-900">Your Bookings &amp; Session Rooms</h2>
+          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg text-xs">
+            <button
+              type="button"
+              onClick={() => setBookingFilter('all')}
+              className={`px-2.5 py-1 rounded-md font-medium cursor-pointer ${
+                bookingFilter === 'all' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+              }`}
+            >
+              All ({bookings.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setBookingFilter('upcoming')}
+              className={`px-2.5 py-1 rounded-md font-medium cursor-pointer ${
+                bookingFilter === 'upcoming' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+              }`}
+            >
+              Upcoming &amp; Active ({upcomingCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setBookingFilter('completed')}
+              className={`px-2.5 py-1 rounded-md font-medium cursor-pointer ${
+                bookingFilter === 'completed' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+              }`}
+            >
+              Completed &amp; Reviewed ({completedCount})
+            </button>
+          </div>
+        </div>
+        {visibleBookings.length === 0 ? (
           <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-sm text-slate-600">
-            You have no tutoring bookings yet.
+            No sessions match this filter.
           </div>
         ) : (
           <div className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-100">
-            {bookings.map((b) => (
+            {visibleBookings.map((b) => (
               <div
                 key={b.id}
                 className="p-5 flex flex-wrap items-center justify-between gap-4"
               >
-                <div className="space-y-1">
+                <div className="space-y-1 max-w-3xl">
                   <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                    <span className="font-mono font-semibold text-slate-900">{b.courseCode}</span>
+                    <span className="font-mono font-semibold text-slate-900">
+                      {b.branchId.toUpperCase()} · {b.courseCode}
+                    </span>
                     <span aria-hidden="true">·</span>
                     <span>{b.facultyName}</span>
                     <span aria-hidden="true">·</span>
@@ -566,38 +643,255 @@ export function TutoringMarketplaceView({
                     </span>
                   </div>
                   <p className="text-sm font-bold text-slate-900">{b.title}</p>
-                  <p className="text-xs text-slate-600">
-                    Mentor: {b.mentorName} · Junior: {b.juniorName} ·{' '}
-                    <span className="font-mono font-medium text-slate-800">{b.sessionMode ?? 'ONLINE'}</span> ·{' '}
-                    <span
-                      className={`font-mono font-semibold ${
-                        b.escrowStatus === 'RELEASED'
-                          ? 'text-emerald-700'
-                          : b.escrowStatus === 'DISPUTED'
-                            ? 'text-red-700'
-                            : b.escrowStatus === 'REFUNDED'
-                              ? 'text-slate-600'
-                              : 'text-amber-700'
-                      }`}
-                    >
-                      Escrow {b.escrowStatus} (${b.amount})
-                    </span>
-                  </p>
-                </div>
+                    <p className="text-xs text-slate-600">
+                      Mentor: {b.mentorName} · Junior: {b.juniorName} ·{' '}
+                      <span className="font-mono font-medium text-slate-800">{b.sessionMode ?? 'ONLINE'}</span> ·{' '}
+                      <span
+                        className={`font-mono font-semibold ${
+                          b.escrowStatus === 'RELEASED'
+                            ? 'text-emerald-700'
+                            : b.escrowStatus === 'DISPUTED'
+                              ? 'text-red-700'
+                              : b.escrowStatus === 'REFUNDED'
+                                ? 'text-slate-600'
+                                : 'text-amber-700'
+                        }`}
+                      >
+                        Escrow {b.escrowStatus} (${b.amount})
+                      </span>
+                    </p>
+                    {b.juniorRating && (
+                      <p className="text-xs text-slate-700 flex flex-wrap items-center gap-1.5 pt-0.5">
+                        <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-500 shrink-0" aria-hidden="true" />
+                        <span className="font-mono font-semibold text-slate-900">
+                          {b.juniorRating}/5
+                        </span>
+                        {b.juniorReview && <span className="text-slate-600">— “{b.juniorReview}”</span>}
+                      </p>
+                    )}
+                    {b.whiteboardSnapshot && (
+                      <p className="text-xs text-blue-700">
+                        Includes pre-drawn whiteboard diagram &amp; structured revision notes
+                      </p>
+                    )}
+                    {(b.sessionMode ?? 'ONLINE') === 'ONLINE' &&
+                      b.meetLink &&
+                      isValidHttpUrl(b.meetLink) && (
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-700 pt-1">
+                          <Video className="w-3.5 h-3.5 text-blue-600 shrink-0" aria-hidden="true" />
+                          <span className="font-mono text-slate-600 break-all">{b.meetLink}</span>
+                          <a
+                            href={b.meetLink}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded"
+                          >
+                            <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                            Join Google Meet
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyMeetLink(b.id, b.meetLink!)}
+                            className="inline-flex items-center gap-1 px-2 py-1 text-xs border border-slate-300 rounded bg-slate-50 hover:bg-slate-100 cursor-pointer"
+                          >
+                            {copiedBookingId === b.id ? (
+                              <>
+                                <Check className="w-3 h-3 text-emerald-600" aria-hidden="true" />
+                                Copied
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3 h-3" aria-hidden="true" />
+                                Copy Link
+                              </>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setActiveBookingId(b.id)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded cursor-pointer"
+                          >
+                            <PenTool className="w-3 h-3" aria-hidden="true" />
+                            {b.escrowStatus === 'RELEASED'
+                              ? 'View Notes & Whiteboard'
+                              : 'Launch Demo Room / Whiteboard'}
+                          </button>
+                        </div>
+                      )}
+                    {b.sessionMode === 'OFFLINE' && b.meetingLocation && (
+                      <p className="flex items-center gap-1.5 text-xs text-slate-700 pt-0.5">
+                        <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0" aria-hidden="true" />
+                        <span>
+                          Campus Location: <strong>{b.meetingLocation}</strong>
+                        </span>
+                      </p>
+                    )}
+                  </div>
 
-                <button
-                  type="button"
-                  onClick={() => setActiveBookingId(b.id)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-lg whitespace-nowrap cursor-pointer"
-                >
-                  <PenTool className="w-3.5 h-3.5" aria-hidden="true" />
-                  Open Whiteboard &amp; Notes
-                </button>
+                {((b.sessionMode ?? 'ONLINE') !== 'ONLINE' ||
+                  !b.meetLink ||
+                  !isValidHttpUrl(b.meetLink)) && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveBookingId(b.id)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-lg whitespace-nowrap cursor-pointer"
+                  >
+                    <PenTool className="w-3.5 h-3.5" aria-hidden="true" />
+                    {b.escrowStatus === 'RELEASED'
+                      ? 'View Notes & Whiteboard'
+                      : 'Launch Demo Room / Whiteboard'}
+                  </button>
+                )}
               </div>
             ))}
           </div>
         )}
       </section>
+
+      {confirmedBooking && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="booking-confirmed-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+        >
+          <div className="bg-white border border-slate-200 rounded-xl max-w-md w-full p-5 space-y-4 shadow-lg">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 id="booking-confirmed-title" className="text-base font-bold text-slate-900">
+                  Session Booking Confirmed
+                </h2>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  {confirmedBooking.courseCode} · {confirmedBooking.title}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close confirmation modal"
+                onClick={() => setConfirmedBooking(null)}
+                className="p-1 text-slate-500 hover:text-slate-900 rounded cursor-pointer"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-2 text-xs text-slate-700">
+              <div className="flex items-center justify-between">
+                <span>Session Mode</span>
+                <span className="font-mono font-semibold text-slate-900">
+                  {confirmedBooking.sessionMode}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span>Escrow Status</span>
+                <span className="font-mono font-semibold text-amber-700">
+                  {confirmedBooking.escrowStatus} (${confirmedBooking.amount})
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span>Scheduled Time</span>
+                <span className="font-mono text-slate-900 text-right tabular-nums">
+                  {new Date(confirmedBooking.startTime).toLocaleString()} ({confirmedBooking.durationMinutes}m)
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span>Mentor</span>
+                <span className="font-medium text-slate-900">{confirmedBooking.mentorName}</span>
+              </div>
+            </div>
+
+            {confirmedBooking.sessionMode === 'ONLINE' &&
+              confirmedBooking.meetLink &&
+              isValidHttpUrl(confirmedBooking.meetLink) && (
+                <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg space-y-2 text-xs">
+                  <p className="font-semibold text-blue-900 flex items-center gap-1.5">
+                    <Video className="w-3.5 h-3.5" aria-hidden="true" />
+                    Google Meet Room
+                  </p>
+                  <p className="font-mono text-blue-800 break-all">{confirmedBooking.meetLink}</p>
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <a
+                      href={confirmedBooking.meetLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                      Join Google Meet
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleCopyMeetLink(confirmedBooking.id, confirmedBooking.meetLink!)
+                      }
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 rounded cursor-pointer"
+                    >
+                      {copiedBookingId === confirmedBooking.id ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
+                          Copied Link
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                          Copy Link
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const id = confirmedBooking.id;
+                        setConfirmedBooking(null);
+                        setActiveBookingId(id);
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded cursor-pointer"
+                    >
+                      <PenTool className="w-3.5 h-3.5" aria-hidden="true" />
+                      Launch Demo Room / Whiteboard
+                    </button>
+                  </div>
+                </div>
+              )}
+
+            {confirmedBooking.sessionMode === 'OFFLINE' && confirmedBooking.meetingLocation && (
+              <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg space-y-1 text-xs text-emerald-900">
+                <p className="font-semibold flex items-center gap-1.5">
+                  <MapPin className="w-3.5 h-3.5" aria-hidden="true" />
+                  Campus Meeting Location
+                </p>
+                <p className="font-medium text-sm">{confirmedBooking.meetingLocation}</p>
+                <p className="text-emerald-800 font-mono">
+                  Meet at {new Date(confirmedBooking.startTime).toLocaleString()}
+                </p>
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-1">
+              {confirmedBooking.sessionMode === 'OFFLINE' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const id = confirmedBooking.id;
+                    setConfirmedBooking(null);
+                    setActiveBookingId(id);
+                  }}
+                  className="px-3 py-1.5 text-xs font-medium text-slate-800 border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer"
+                >
+                  Launch Demo Room / Whiteboard
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setConfirmedBooking(null)}
+                className="px-3.5 py-1.5 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
